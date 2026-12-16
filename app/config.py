@@ -3,7 +3,7 @@
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import Field, SecretStr, field_validator
+from pydantic import AliasChoices, Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -14,12 +14,16 @@ class Settings(BaseSettings):
         env_file=".env",
         env_file_encoding="utf-8",
         case_sensitive=False,
+        populate_by_name=True,
         extra="ignore",
     )
 
     # Application
     app_name: str = Field(default="DukaanLedger", min_length=1)
-    app_env: Literal["development", "staging", "production", "test"] = "development"
+    app_env: Literal["development", "staging", "production", "test"] = Field(
+        default="development",
+        validation_alias=AliasChoices("app_env", "APP_ENV", "ENVIRONMENT"),
+    )
     app_version: str = Field(default="0.1.0", min_length=1)
     debug: bool = False
     host: str = "0.0.0.0"
@@ -30,6 +34,7 @@ class Settings(BaseSettings):
     log_format: Literal["json", "console"] = "json"
 
     # Telegram Bot API
+    telegram_mode: Literal["polling", "webhook"] = "polling"
     telegram_bot_token: SecretStr | None = None
     telegram_webhook_url: str | None = None
     telegram_webhook_secret: SecretStr | None = None
@@ -38,16 +43,36 @@ class Settings(BaseSettings):
     gemini_api_key: SecretStr | None = None
     gemini_model: str | None = None
     gemini_live_model: str | None = None
+    audio_extraction_mode: Literal["auto", "standard", "live"] = "auto"
+    gemini_timeout_seconds: int = Field(default=30, ge=1, le=120)
+
+    # Audio & Voice Processing
+    ffmpeg_binary: str = "ffmpeg"
+    max_audio_file_size_bytes: int = Field(default=5_242_880, ge=1024)
+    max_audio_duration_seconds: int = Field(default=60, ge=1, le=300)
+    enable_voice_replies: bool = False
 
     # Supabase / PostgreSQL
     database_url: SecretStr | None = None
     supabase_url: str | None = None
-    supabase_key: SecretStr | None = None
+    supabase_key: SecretStr | None = Field(
+        default=None,
+        validation_alias=AliasChoices("supabase_key", "SUPABASE_KEY", "SUPABASE_ANON_KEY"),
+    )
+    supabase_service_role_key: SecretStr | None = None
     db_echo: bool = False
 
-    # Safety & Confirmation Guardrails
+    # Safety, Confirmation & Rate Limiting
     require_transaction_confirmation: bool = True
     confirmation_ttl_seconds: int = Field(default=300, ge=1)
+    rate_limit_requests_per_minute: int = Field(default=30, ge=1)
+
+    @field_validator("telegram_mode", "audio_extraction_mode", mode="before")
+    @classmethod
+    def _normalize_lowercase_mode(cls, value: str) -> str:
+        if isinstance(value, str):
+            return value.strip().lower()
+        return value
 
     @field_validator("log_level", mode="before")
     @classmethod

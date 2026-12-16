@@ -1,17 +1,23 @@
-# DukaanLedger Architecture Overview
+# DukaanLedger Architecture
 
-DukaanLedger is structured around strict separation of concerns so transport, AI inference, workflow orchestration, business rules, and database persistence can evolve and be tested independently.
+DukaanLedger is a voice-first, multilingual udhaar ledger designed around strict financial correctness, shop-level isolation, and explicit user confirmation.
 
-## Layer Boundaries
+## Architectural Layers
 
-1. **API Layer (`app/api/`)**: FastAPI application routes, health probes, and dependency injection providers (`app/api/dependencies.py`).
-2. **Bot Layer (`app/bot/`)**: Telegram Bot API transport (`telegram_handler.py`), transport-agnostic routing (`message_router.py`), and multilingual readback formatting (`response_formatter.py`).
-3. **AI Layer (`app/ai/`)**: Google GenAI / Gemini Live API client interface (`gemini_client.py`), audio preparation (`audio_processor.py`), prompt templates (`prompts/`), and structured extraction (`extraction_service.py`). This layer returns read-only drafts and never mutates the ledger directly.
-4. **Workflow Layer (`app/workflows/`)**: Modular LangGraph orchestration (`ledger_workflow.py`, `states.py`) coordinating extraction, validation, readback, confirmation checks, and service calls.
-5. **Service Layer (`app/services/`)**: Core business operations (`transaction_service.py`, `customer_service.py`, `ledger_service.py`, `confirmation_service.py`) guarded by explicit shopkeeper confirmation before persistence.
-6. **Database Layer (`app/database/`)**: Async SQLAlchemy connection management (`connection.py`), declarative ORM base (`models.py`), and repository protocol interfaces (`repositories/base.py`) targeting Supabase PostgreSQL.
-7. **Core & Schemas (`app/core/`, `app/schemas/`, `app/utils/`)**: Pydantic settings (`app/config.py`), structured JSON/console logging, constant-time webhook security helpers, exception hierarchy, typed Pydantic contracts, and pure helpers.
-
-## Safety Invariant
-
-AI extraction produces `TransactionDraft` candidates only. Persisting a `TransactionRecord` requires passing through `ConfirmationService` and `TransactionService` with an explicit `TransactionConfirmation(confirmed=True)` decision.
+1. **API & Webhook Layer (`app/api/`)**:
+   - FastAPI entrypoint (`app/main.py`) with `/health`, `/health/ready`, and `POST /webhooks/telegram`.
+   - Webhook requests verify `X-Telegram-Bot-Api-Secret-Token` in constant time and dispatch processing to `BackgroundTasks` so Telegram receives fast `200 OK` responses without blocking on AI calls.
+2. **Telegram Transport Layer (`app/bot/`)**:
+   - Built on `python-telegram-bot` v22 supporting both local long polling (`app/bot/telegram_handler.py`) and production webhooks.
+   - `MessageRouter` (`app/bot/message_router.py`) coordinates rate limiting, update deduplication, shop resolution, atomic DB transactions, and LangGraph workflow turns.
+   - `ResponseFormatter` (`app/bot/response_formatter.py`) and `keyboards.py` render multilingual previews and `Confirm` / `Cancel` inline buttons bound to exact confirmation UUIDs.
+3. **Audio & Gemini Extraction Layer (`app/ai/`, `app/utils/audio.py`)**:
+   - `AudioProcessor` validates file size and duration limits (`5 MB` / `60s`), and pipes OGG/Opus bytes via FFmpeg stdin/stdout into 16 kHz, 16-bit mono PCM (`audio/pcm;rate=16000`) when Live API streaming is selected, without saving raw voice notes on disk.
+   - **Pre-recorded Voice Notes (`AUDIO_EXTRACTION_MODE=auto` / `standard`)**: Telegram voice messages are pre-recorded OGG/Opus files rather than live bidirectional streams. When `GEMINI_MODEL` (e.g., `gemini-3.1-flash-lite`) is configured, `GenAIGeminiClient` sends the validated OGG/Opus bytes directly via `client.aio.models.generate_content(..., contents=[Part.from_bytes(..., "audio/ogg"), prompt])` with native Pydantic `response_mime_type="application/json"` + `response_schema=LedgerExtractionOutput`, avoiding Live WebSocket VAD hangs.
+   - **Live API Session (`AUDIO_EXTRACTION_MODE=live` & optional voice replies)**: `GeminiLiveSessionManager` (`app/ai/live_session.py`) opens ephemeral `client.aio.live.connect(..., http_options={"api_version": "v1beta"})` WebSocket turns using `response_modalities=[Modality.AUDIO]` and clean Gemini `types.Schema` tool calling (`submit_ledger_extraction`). Optional voice replies (`ENABLE_VOICE_REPLIES=true`) synthesize 24 kHz PCM via Live API and encode OGG/Opus via FFmpeg, falling back to text on failure. All AI outputs are strictly validated by Pydantic (`ExtractionService`) and never write directly to the ledger.
+4. **LangGraph Orchestration (`app/workflows/`)**:
+   - Modular `StateGraph(LedgerWorkflowState)` connecting `classify_message`, `gemini_extraction`, `schema_validation`, `business_validation`, `ledger_query`, `clarification`, `pending_confirmation`, and `execute_confirmation`.
+   - Pending actions and conversation snapshots persist in PostgreSQL (`pending_confirmations`, `conversation_states`) so workflows survive restarts.
+5. **Deterministic Services & Persistence (`app/services/`, `app/database/`)**:
+   - All balances and reports use `Decimal` / PostgreSQL `NUMERIC(14, 2)` calculations over `active` transaction rows.
+   - Corrections and reversals preserve original rows (`status='corrected'` / `'reversed'`) and append immutable `audit_logs`.

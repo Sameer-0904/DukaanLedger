@@ -1,60 +1,142 @@
-"""AI extraction service interface separating extraction from transaction execution."""
+"""AI extraction service validating Gemini output into strict Pydantic models.
 
-from enum import StrEnum
-from typing import Protocol, runtime_checkable
+This layer is strictly read-only and never persists transactions or modifies
+ledger balances.
+"""
 
-from pydantic import BaseModel
+from datetime import date
+from typing import Any, Protocol, runtime_checkable
+
+from pydantic import ValidationError as PydanticValidationError
 
 from app.ai.audio_processor import AudioProcessorProtocol
 from app.ai.gemini_client import GeminiClientProtocol
-from app.schemas.ledger import LedgerQuery
-from app.schemas.transaction import TransactionDraft
+from app.core.exceptions import GeminiIntegrationError
+from app.core.logging import get_logger
+from app.schemas.extraction import ExtractionIntent, LedgerExtractionOutput
+from app.utils.language import normalize_customer_name
+
+logger = get_logger(__name__)
+
+_AMOUNT_REQUIRED_INTENTS = frozenset(
+    {
+        ExtractionIntent.RECORD_CREDIT,
+        ExtractionIntent.RECORD_CASH_SALE,
+        ExtractionIntent.RECORD_PAYMENT,
+    }
+)
+
+_CUSTOMER_REQUIRED_INTENTS = frozenset(
+    {
+        ExtractionIntent.RECORD_CREDIT,
+        ExtractionIntent.RECORD_PAYMENT,
+        ExtractionIntent.RECORD_SETTLEMENT,
+        ExtractionIntent.CUSTOMER_BALANCE,
+        ExtractionIntent.TRANSACTION_HISTORY,
+        ExtractionIntent.CREATE_CUSTOMER,
+        ExtractionIntent.SEARCH_CUSTOMER,
+    }
+)
 
 
-class DetectedIntent(StrEnum):
-    """High-level intent inferred from a shopkeeper's voice or text message."""
+def _clean_tool_payload(raw_payload: dict[str, Any]) -> dict[str, Any]:
+    """Normalize blank strings emitted by LLM tool calls into None before validation."""
+    cleaned: dict[str, Any] = {}
+    for key, value in raw_payload.items():
+        if isinstance(value, str) and not value.strip():
+            cleaned[key] = None
+        elif isinstance(value, dict):
+            cleaned[key] = _clean_tool_payload(value)
+        elif isinstance(value, list):
+            cleaned[key] = [
+                _clean_tool_payload(item) if isinstance(item, dict) else item for item in value
+            ]
+        else:
+            cleaned[key] = value
+    if cleaned.get("amount") == 0:
+        cleaned["amount"] = None
+    return cleaned
 
-    RECORD_TRANSACTION = "record_transaction"
-    QUERY_LEDGER = "query_ledger"
-    CONFIRMATION_RESPONSE = "confirmation_response"
-    UNKNOWN = "unknown"
 
+def _coerce_and_guard_extraction(raw_payload: dict[str, Any]) -> LedgerExtractionOutput:
+    """Validate raw AI payload against LedgerExtractionOutput and apply safety guards."""
+    try:
+        parsed = LedgerExtractionOutput.model_validate(_clean_tool_payload(raw_payload))
+    except PydanticValidationError as exc:
+        logger.warning(
+            "AI extraction output failed Pydantic validation",
+            extra={"error_count": len(exc.errors())},
+        )
+        raise GeminiIntegrationError("Extracted output failed strict schema validation.") from exc
 
-class ExtractionResult(BaseModel):
-    """Read-only structured interpretation returned by AI extraction.
+    updates: dict[str, Any] = {}
+    if parsed.customer_name and not parsed.normalized_customer_name:
+        updates["normalized_customer_name"] = normalize_customer_name(parsed.customer_name)
 
-    This model never represents a committed database write.
-    """
+    missing = list(parsed.missing_fields)
 
-    intent: DetectedIntent
-    transcript: str | None = None
-    detected_language: str | None = None
-    transaction_draft: TransactionDraft | None = None
-    ledger_query: LedgerQuery | None = None
-    needs_clarification: bool = False
-    clarification_prompt: str | None = None
+    if (
+        parsed.intent in _AMOUNT_REQUIRED_INTENTS
+        and not parsed.batch_entries
+        and parsed.amount is None
+        and "amount" not in missing
+    ):
+        missing.append("amount")
+
+    if (
+        parsed.intent in _CUSTOMER_REQUIRED_INTENTS
+        and not parsed.batch_entries
+        and not parsed.customer_name
+        and "customer_name" not in missing
+    ):
+        missing.append("customer_name")
+
+    if (
+        parsed.intent == ExtractionIntent.RECORD_SETTLEMENT
+        and parsed.settled_amount is None
+        and parsed.amount is None
+        and "amount" not in missing
+    ):
+        missing.append("amount")
+
+    if missing:
+        updates["missing_fields"] = missing
+        updates["requires_clarification"] = True
+        if parsed.intent in _AMOUNT_REQUIRED_INTENTS | {ExtractionIntent.RECORD_SETTLEMENT}:
+            updates["intent"] = ExtractionIntent.CLARIFICATION
+            if not parsed.ambiguity_reason:
+                updates["ambiguity_reason"] = f"Missing required field(s): {', '.join(missing)}"
+
+    return parsed.model_copy(update=updates) if updates else parsed
 
 
 @runtime_checkable
 class ExtractionServiceProtocol(Protocol):
-    """Protocol for extracting structured ledger intents from voice or text."""
+    """Protocol for extracting validated ledger intents from voice or text."""
 
     async def extract_from_voice(
         self,
         *,
         audio_bytes: bytes,
         mime_type: str,
-    ) -> ExtractionResult:
-        """Extract structured intent and draft payload from audio bytes."""
+        duration_seconds: int | float | None = None,
+        reference_date: date | None = None,
+    ) -> LedgerExtractionOutput:
+        """Process audio bytes and return validated `LedgerExtractionOutput`."""
         ...
 
-    async def extract_from_text(self, *, text: str) -> ExtractionResult:
-        """Extract structured intent and draft payload from text input."""
+    async def extract_from_text(
+        self,
+        *,
+        text: str,
+        reference_date: date | None = None,
+    ) -> LedgerExtractionOutput:
+        """Process text input and return validated `LedgerExtractionOutput`."""
         ...
 
 
 class ExtractionService:
-    """Placeholder extraction service coordinating audio prep and Gemini client."""
+    """Extraction coordinator combining audio prep, Gemini client, and Pydantic validation."""
 
     def __init__(
         self,
@@ -70,10 +152,46 @@ class ExtractionService:
         *,
         audio_bytes: bytes,
         mime_type: str,
-    ) -> ExtractionResult:
-        """Placeholder for multilingual voice extraction."""
-        raise NotImplementedError("Voice extraction is not yet implemented.")
+        duration_seconds: int | float | None = None,
+        reference_date: date | None = None,
+    ) -> LedgerExtractionOutput:
+        """Extract structured ledger fields from a recorded voice message."""
+        ref_date = reference_date or date.today()
+        if getattr(self._gemini_client, "prefers_direct_audio", False):
+            clean_mime = self._audio_processor.validate_raw_audio(
+                raw_bytes=audio_bytes,
+                source_mime_type=mime_type,
+                duration_seconds=duration_seconds,
+            )
+            raw_payload = await self._gemini_client.extract_from_audio_bytes(  # type: ignore[attr-defined]
+                audio_bytes=audio_bytes,
+                mime_type=clean_mime,
+                reference_date=ref_date,
+            )
+            return _coerce_and_guard_extraction(raw_payload)
 
-    async def extract_from_text(self, *, text: str) -> ExtractionResult:
-        """Placeholder for multilingual text extraction."""
-        raise NotImplementedError("Text extraction is not yet implemented.")
+        processed = await self._audio_processor.prepare_for_gemini(
+            raw_bytes=audio_bytes,
+            source_mime_type=mime_type,
+            duration_seconds=duration_seconds,
+        )
+        raw_payload = await self._gemini_client.extract_from_pcm_audio(
+            pcm_bytes=processed.data,
+            mime_type=processed.mime_type,
+            reference_date=ref_date,
+        )
+        return _coerce_and_guard_extraction(raw_payload)
+
+    async def extract_from_text(
+        self,
+        *,
+        text: str,
+        reference_date: date | None = None,
+    ) -> LedgerExtractionOutput:
+        """Run Gemini structured extraction on text and validate schema."""
+        ref_date = reference_date or date.today()
+        raw_payload = await self._gemini_client.extract_from_text(
+            text=text,
+            reference_date=ref_date,
+        )
+        return _coerce_and_guard_extraction(raw_payload)

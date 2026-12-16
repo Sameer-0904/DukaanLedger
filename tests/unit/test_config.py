@@ -17,6 +17,7 @@ def test_default_settings_without_credentials() -> None:
     assert settings.port == 8000
     assert settings.log_level == "INFO"
     assert settings.log_format == "json"
+    assert settings.telegram_mode == "polling"
     assert settings.require_transaction_confirmation is True
     assert settings.is_telegram_configured is False
     assert settings.is_gemini_configured is False
@@ -27,14 +28,16 @@ def test_default_settings_without_credentials() -> None:
 def test_settings_load_and_normalize_environment_variables(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Environment variables should load into typed Settings and normalize enum casing."""
+    """Environment variables should load into typed Settings including aliases."""
     monkeypatch.setenv("APP_NAME", "DukaanLedger-Custom")
-    monkeypatch.setenv("APP_ENV", "Staging")
+    monkeypatch.setenv("ENVIRONMENT", "Staging")
     monkeypatch.setenv("PORT", "9000")
     monkeypatch.setenv("LOG_LEVEL", "debug")
     monkeypatch.setenv("LOG_FORMAT", "CONSOLE")
+    monkeypatch.setenv("TELEGRAM_MODE", "WEBHOOK")
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "bot-token-placeholder")
     monkeypatch.setenv("GEMINI_API_KEY", "gemini-key-placeholder")
+    monkeypatch.setenv("SUPABASE_ANON_KEY", "anon-key-placeholder")
     monkeypatch.setenv("DATABASE_URL", "postgresql+asyncpg://user:pass@localhost:5432/db")
 
     settings = Settings(_env_file=None)
@@ -44,9 +47,11 @@ def test_settings_load_and_normalize_environment_variables(
     assert settings.port == 9000
     assert settings.log_level == "DEBUG"
     assert settings.log_format == "console"
+    assert settings.telegram_mode == "webhook"
     assert settings.is_telegram_configured is True
     assert settings.is_gemini_configured is True
     assert settings.is_database_configured is True
+    assert settings.supabase_key is not None
     assert settings.telegram_bot_token is not None
     assert "bot-token-placeholder" not in repr(settings.telegram_bot_token)
 
@@ -75,6 +80,7 @@ def test_settings_treat_blank_credentials_as_unconfigured() -> None:
         ("app_env", "invalid_env"),
         ("log_level", "VERBOSE"),
         ("log_format", "xml"),
+        ("telegram_mode", "socket"),
         ("confirmation_ttl_seconds", 0),
     ],
 )

@@ -5,7 +5,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
-from app.api.dependencies import get_app_settings
+from app.api.dependencies import RuntimeContainer, build_runtime_container, get_app_settings
 from app.api.routes import api_router
 from app.config import Settings, get_settings
 from app.core.logging import configure_logging, get_logger
@@ -15,9 +15,14 @@ logger = get_logger(__name__)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-    """Manage application startup and shutdown lifecycle events."""
+    """Manage application startup and graceful resource disposal on shutdown."""
     settings: Settings = getattr(app.state, "settings", None) or get_settings()
     configure_logging(level=settings.log_level, log_format=settings.log_format)
+
+    container: RuntimeContainer | None = getattr(app.state, "container", None)
+    if container is None:
+        container = build_runtime_container(settings)
+        app.state.container = container
 
     logger.info(
         "Starting DukaanLedger service",
@@ -25,12 +30,14 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             "app_name": settings.app_name,
             "app_env": settings.app_env,
             "version": settings.app_version,
+            "telegram_mode": settings.telegram_mode,
             "telegram_configured": settings.is_telegram_configured,
             "gemini_configured": settings.is_gemini_configured,
             "database_configured": settings.is_database_configured,
         },
     )
     yield
+    await container.database.dispose()
     logger.info("Shutting down DukaanLedger service")
 
 
@@ -49,6 +56,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         lifespan=lifespan,
     )
     application.state.settings = resolved_settings
+    application.state.container = build_runtime_container(resolved_settings)
 
     if settings is not None:
         application.dependency_overrides[get_app_settings] = lambda: resolved_settings

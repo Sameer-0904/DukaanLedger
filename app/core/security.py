@@ -1,6 +1,8 @@
-"""Security helpers for webhook verification and secret handling."""
+"""Security helpers for webhook verification, rate limiting, and secret handling."""
 
 import hmac
+import time
+from collections import defaultdict, deque
 
 
 def verify_telegram_secret_token(
@@ -26,3 +28,33 @@ def mask_secret(value: str | None, *, visible_chars: int = 4) -> str:
     if visible_chars <= 0 or len(value) <= visible_chars:
         return "*" * len(value)
     return f"{'*' * (len(value) - visible_chars)}{value[-visible_chars:]}"
+
+
+def sanitize_error_message(message: str, secrets: list[str | None]) -> str:
+    """Scrub any known secret substrings from an error string before logging."""
+    sanitized = message
+    for secret in secrets:
+        if secret and len(secret) >= 4:
+            sanitized = sanitized.replace(secret, "[REDACTED]")
+    return sanitized
+
+
+class InMemoryRateLimiter:
+    """Sliding-window rate limiter keyed by Telegram chat ID."""
+
+    def __init__(self, *, max_requests: int = 30, window_seconds: int = 60) -> None:
+        self._max_requests = max_requests
+        self._window_seconds = window_seconds
+        self._events: dict[str, deque[float]] = defaultdict(deque)
+
+    def allow(self, key: str, *, now: float | None = None) -> bool:
+        """Return True if the caller is within the configured rate window."""
+        current = now if now is not None else time.monotonic()
+        cutoff = current - self._window_seconds
+        bucket = self._events[key]
+        while bucket and bucket[0] <= cutoff:
+            bucket.popleft()
+        if len(bucket) >= self._max_requests:
+            return False
+        bucket.append(current)
+        return True

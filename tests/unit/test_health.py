@@ -1,4 +1,4 @@
-"""Unit tests for the FastAPI health check endpoint."""
+"""Unit tests for the FastAPI health and readiness endpoints."""
 
 from datetime import datetime
 
@@ -44,3 +44,33 @@ def test_health_endpoint_reflects_injected_settings() -> None:
     assert payload["service"] == "DukaanLedger-Staging"
     assert payload["version"] == "0.2.0-dev"
     assert payload["environment"] == "staging"
+
+
+@pytest.mark.unit
+def test_readiness_endpoint_reports_degraded_without_database(client: TestClient) -> None:
+    """GET /health/ready should report degraded when DATABASE_URL is unset."""
+    response = client.get("/health/ready")
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["status"] == "degraded"
+    assert payload["database_configured"] is False
+    assert payload["database_connected"] is False
+
+
+@pytest.mark.unit
+def test_readiness_endpoint_reports_ready_with_sqlite_database() -> None:
+    """GET /health/ready should verify live SQL SELECT 1 when database is configured."""
+    settings = Settings(
+        _env_file=None,
+        app_env="test",
+        database_url="sqlite+aiosqlite:///:memory:",
+    )
+    application = create_app(settings=settings)
+    with TestClient(application) as db_client:
+        response = db_client.get("/health/ready")
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["status"] == "ready"
+    assert payload["database_configured"] is True
+    assert payload["database_connected"] is True

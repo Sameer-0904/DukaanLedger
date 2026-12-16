@@ -10,7 +10,26 @@ services:
       - path: .env
         required: false
     environment:
-      APP_ENV: ${APP_ENV:-development}
+      ENVIRONMENT: ${ENVIRONMENT:-development}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       LOG_FORMAT: ${LOG_FORMAT:-json}
+      TELEGRAM_MODE: ${TELEGRAM_MODE:-webhook}
+    restart: unless-stopped
+
+  bot-polling:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: dukaanledger-polling
+    profiles:
+      - polling
+    command: ["python", "-m", "app.bot.telegram_handler"]
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      ENVIRONMENT: ${ENVIRONMENT:-development}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      LOG_FORMAT: ${LOG_FORMAT:-console}
+      TELEGRAM_MODE: polling
     restart: unless-stopped

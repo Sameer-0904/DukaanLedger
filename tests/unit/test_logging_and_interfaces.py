@@ -1,8 +1,9 @@
-"""Unit tests for structured logging, security helpers, and placeholder boundaries."""
+"""Unit tests for structured logging, security helpers, and protocol boundaries."""
 
 import json
 import logging
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from uuid import uuid4
 
 import pytest
@@ -16,10 +17,15 @@ from app.core.exceptions import (
     TelegramIntegrationError,
 )
 from app.core.logging import StructuredJsonFormatter, configure_logging, get_logger
-from app.core.security import mask_secret, verify_telegram_secret_token
+from app.core.security import (
+    InMemoryRateLimiter,
+    mask_secret,
+    sanitize_error_message,
+    verify_telegram_secret_token,
+)
 from app.database.connection import DatabaseManager, DatabaseProtocol
-from app.schemas.transaction import TransactionConfirmation
-from app.services.confirmation_service import ConfirmationService
+from app.schemas.conversation import ConfirmationStatus, PendingConfirmationRecord
+from app.schemas.transaction import TransactionDraft, TransactionType
 from app.services.transaction_service import TransactionService
 
 
@@ -60,8 +66,8 @@ def test_configure_logging_sets_root_level_and_returns_logger() -> None:
 
 
 @pytest.mark.unit
-def test_telegram_webhook_secret_verification_and_masking() -> None:
-    """Security helpers should compare tokens safely and mask secrets."""
+def test_security_helpers_verify_mask_sanitize_and_rate_limit() -> None:
+    """Security helpers should verify tokens, redact secrets, and enforce rate limits."""
     assert verify_telegram_secret_token("secret-abc", "secret-abc") is True
     assert verify_telegram_secret_token("secret-abc", "secret-xyz") is False
     assert verify_telegram_secret_token(None, "secret-abc") is False
@@ -71,11 +77,24 @@ def test_telegram_webhook_secret_verification_and_masking() -> None:
     assert mask_secret("1234") == "****"
     assert mask_secret("abcdefgh1234") == "********1234"
 
+    scrubbed = sanitize_error_message(
+        "Request failed for token 123456:ABCDEF_SECRET",
+        ["123456:ABCDEF_SECRET"],
+    )
+    assert "ABCDEF_SECRET" not in scrubbed
+    assert "[REDACTED]" in scrubbed
+
+    limiter = InMemoryRateLimiter(max_requests=2, window_seconds=60)
+    assert limiter.allow("chat-1", now=100.0) is True
+    assert limiter.allow("chat-1", now=101.0) is True
+    assert limiter.allow("chat-1", now=102.0) is False
+    assert limiter.allow("chat-1", now=161.0) is True
+
 
 @pytest.mark.unit
 @pytest.mark.asyncio
-async def test_placeholder_interfaces_fail_safely_without_credentials() -> None:
-    """Placeholder integrations must conform to protocols and never fake success."""
+async def test_unconfigured_integrations_fail_safely() -> None:
+    """Unconfigured clients must conform to protocols and raise typed errors."""
     gemini = GenAIGeminiClient()
     telegram = TelegramWebhookHandler()
     database = DatabaseManager()
@@ -85,7 +104,7 @@ async def test_placeholder_interfaces_fail_safely_without_credentials() -> None:
     assert isinstance(database, DatabaseProtocol)
 
     with pytest.raises(GeminiIntegrationError):
-        await gemini.process_audio_stream(audio_bytes=b"00", mime_type="audio/ogg")
+        await gemini.extract_from_text(text="test", reference_date=datetime.now(UTC).date())
 
     with pytest.raises(TelegramIntegrationError):
         await telegram.send_message(chat_id="1", text="test")
@@ -98,28 +117,45 @@ async def test_placeholder_interfaces_fail_safely_without_credentials() -> None:
 @pytest.mark.unit
 @pytest.mark.asyncio
 async def test_transaction_service_blocks_unconfirmed_commits() -> None:
-    """TransactionService must reject attempts to commit without explicit confirmation."""
+    """TransactionService must reject attempts to commit non-confirmed pending records."""
 
     class DummyTransactionRepo:
-        async def create_confirmed(self, **kwargs: object) -> None:
+        async def create(self, **kwargs: object) -> None:
             raise AssertionError("Repository must never be called when unconfirmed")
 
-        async def get_by_id(self, transaction_id: object) -> None:
+        async def get_by_idempotency_key(self, **kwargs: object) -> None:
             return None
 
+    class DummyAuditRepo:
+        async def record_event(self, **kwargs: object) -> None:
+            raise AssertionError("Audit repo must never be called when unconfirmed")
+
+    shop_id = uuid4()
     service = TransactionService(
         transaction_repository=DummyTransactionRepo(),  # type: ignore[arg-type]
-        confirmation_service=ConfirmationService(),
+        audit_repository=DummyAuditRepo(),  # type: ignore[arg-type]
     )
-    unconfirmed = TransactionConfirmation(
-        draft_id=uuid4(),
-        confirmed=False,
-        confirmed_by="shopkeeper-1",
-        confirmed_at=datetime.now(UTC),
+    pending_unconfirmed = PendingConfirmationRecord(
+        id=uuid4(),
+        shop_id=shop_id,
+        telegram_chat_id="chat-1",
+        proposed_action="record_credit",
+        extracted_data={},
+        status=ConfirmationStatus.PENDING,
+        expires_at=datetime.now(UTC) + timedelta(minutes=5),
+        created_at=datetime.now(UTC),
+    )
+    draft = TransactionDraft(
+        customer_id=uuid4(),
+        customer_name="Ramesh",
+        amount=Decimal("240"),
+        transaction_type=TransactionType.CREDIT_SALE,
     )
 
     with pytest.raises(ConfirmationRequiredError):
-        await service.commit_confirmed_transaction(
-            customer_id=uuid4(),
-            confirmation=unconfirmed,
+        await service.commit_draft(
+            shop_id=shop_id,
+            confirmation=pending_unconfirmed,
+            draft=draft,
+            actor_id="shopkeeper-1",
         )

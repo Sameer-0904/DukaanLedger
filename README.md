@@ -1,56 +1,24 @@
 # DukaanLedger
 
-A multilingual, voice-first digital udhaar (credit/debt) ledger for small Indian shopkeepers, built with FastAPI, Telegram Bot API, Google Gemini Live API, LangGraph, and Supabase PostgreSQL.
+A production-minded, multilingual, voice-first digital udhaar (credit/debt) ledger for small Indian shopkeepers. Built with FastAPI, Telegram Bot API (`python-telegram-bot`), Google GenAI SDK (Gemini Live API), LangGraph, SQLAlchemy, and Supabase PostgreSQL.
 
-> **Current Status:** Initial foundation and modular architecture scaffold. Core configuration, FastAPI health endpoint, structured logging, Pydantic contracts, protocol interfaces, Docker setup, Pytest, and Ruff are configured. Full Telegram, Gemini Live, LangGraph, and database implementations will be added in subsequent phases.
+## Core Capabilities
 
-## Architecture Principles
+- **Multilingual Voice & Text Understanding**: Supports Gujarati, Hindi, English, and mixed utterances (Gujlish/Hinglish) via Gemini Live API (`google-genai`) with FFmpeg OGG/Opus -> 16 kHz PCM conversion and optional spoken audio feedback with reliable text fallback.
+- **Strict Confirmation & Financial Safety**: Every mutation follows **Extract → Validate → Preview → Confirm → Commit**. AI extraction never writes directly to the database.
+- **Deterministic Financial Ledger**: All balances, daily/monthly reports, settlements, corrections, and reversals are calculated in Python/PostgreSQL using `Decimal` / `NUMERIC(14, 2)` and preserve full audit trails (`audit_logs`) without silent overwrites or deletions.
+- **Shop-Level Isolation & Idempotency**: Every shop (`shops.telegram_chat_id`) is isolated across customers, transactions, confirmations, and audit logs, with update deduplication (`processed_updates`) and transaction `idempotency_key` enforcement.
 
-- **Strict Layer Separation**: Telegram transport (`app/bot`), Gemini AI extraction (`app/ai`), workflow orchestration (`app/workflows`), business services (`app/services`), and persistence (`app/database`) communicate through typed Python `Protocol` interfaces and Pydantic schemas.
-- **No Direct AI Writes**: AI extraction produces unconfirmed `TransactionDraft` proposals only and has no access to database repositories.
-- **Explicit Confirmation Gate**: Transactions require an explicit `TransactionConfirmation(confirmed=True)` before `TransactionService` commits to the ledger.
-- **Testable Without External Credentials**: Configuration, FastAPI routes, and service interfaces operate cleanly without live Telegram, Gemini, or Supabase credentials.
+## Documentation
 
-## Project Structure
+- [Architecture & Gemini Live Integration](docs/architecture.md)
+- [Database Schema, Balance Formula & Supabase Migrations](docs/database.md)
+- [Evaluation Dataset & Metrics](docs/evaluation.md)
+- [Telegram BotFather Setup, Deployment & Limitations](docs/deployment.md)
 
-```text
-├── app/
-│   ├── main.py                  # FastAPI app factory and lifespan
-│   ├── config.py                # Pydantic Settings configuration
-│   ├── api/                     # FastAPI routes and dependency injection
-│   ├── bot/                     # Telegram transport, routing, and formatting interfaces
-│   ├── core/                    # Exceptions, structured logging, security helpers
-│   ├── ai/                      # Gemini Live client, audio prep, extraction interfaces
-│   ├── schemas/                 # Pydantic contracts (drafts, ledger, conversation)
-│   ├── workflows/               # Modular LangGraph state and workflow interfaces
-│   ├── services/                # Business services and confirmation gate
-│   ├── database/                # SQLAlchemy async manager, ORM base, repositories
-│   └── utils/                   # Audio, language, and date helper stubs
-├── tests/
-│   ├── conftest.py              # Shared pytest fixtures
-│   ├── unit/                    # Fast isolated unit tests
-│   ├── integration/             # Module integration tests
-│   └── evaluation/              # Extraction evaluation scaffold and metrics
-├── scripts/                     # Operational and maintenance scripts
-├── docs/                        # Architecture documentation
-├── .env.example                 # Environment variable template
-├── Dockerfile                   # Production container definition
-├── docker-compose.yml           # Local container orchestration
-├── pyproject.toml               # Project metadata, Pytest, and Ruff config
-└── requirements.txt             # Runtime Python dependencies
-```
+## Quick Start (Local Development)
 
-See [docs/architecture.md](docs/architecture.md) for layer boundaries and data-flow invariants.
-
-## Local Setup
-
-### Prerequisites
-
-- Python 3.11+
-- `pip` or `uv`
-- Docker (optional, for containerized runs)
-
-### 1. Create a virtual environment and install dependencies
+### 1. Install dependencies & ensure FFmpeg is available
 
 ```powershell
 python -m venv .venv
@@ -58,13 +26,7 @@ python -m venv .venv
 pip install -e ".[dev]"
 ```
 
-Or with `uv`:
-
-```powershell
-uv venv --python 3.11 .venv
-uv pip install --python .venv\Scripts\python.exe -r requirements.txt
-uv pip install --python .venv\Scripts\python.exe pytest pytest-asyncio httpx ruff
-```
+Verify `ffmpeg -version` works on your `PATH`.
 
 ### 2. Configure environment variables
 
@@ -72,32 +34,47 @@ uv pip install --python .venv\Scripts\python.exe pytest pytest-asyncio httpx ruf
 Copy-Item .env.example .env
 ```
 
-Fill in `.env` when integrating Telegram, Gemini, or Supabase PostgreSQL. Running the API health endpoint and unit tests works without external credentials.
+Set `TELEGRAM_BOT_TOKEN`, `GEMINI_API_KEY`, `GEMINI_LIVE_MODEL` (plus `GEMINI_MODEL` for structured text extraction fallback), and `DATABASE_URL` (`postgresql+asyncpg://...` for Supabase PostgreSQL, or `sqlite+aiosqlite:///./dukaanledger.db` for local testing).
 
-### 3. Run the FastAPI server
+### 3. Run in Local Polling Mode or Webhook API Mode
+
+Run Telegram long polling locally:
 
 ```powershell
-uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
+python -m app.bot.telegram_handler
 ```
 
-Verify the health endpoint:
+Or start the FastAPI webhook server:
+
+```powershell
+uvicorn app.main:app --host 0.0.0.0 --port 8000
+```
+
+Check health:
 
 ```powershell
 Invoke-RestMethod http://127.0.0.1:8000/health
 ```
 
-### 4. Run tests and linting
+### 4. Run Tests, Linting, and Evaluation
 
 ```powershell
-pytest
+pytest -v
 ruff check .
 ruff format --check .
+python -m scripts.run_evaluation --mode mock
 ```
 
 ## Docker
 
-Build and run with Docker Compose:
+Run webhook API service:
 
 ```powershell
 docker compose up --build
+```
+
+Run local polling worker via Docker Compose profile:
+
+```powershell
+docker compose --profile polling up --build bot-polling
 ```

@@ -86,3 +86,38 @@ class WorkflowError(DukaanLedgerError):
 
     def __init__(self, message: str, *, details: dict[str, Any] | None = None) -> None:
         super().__init__(message, code="WORKFLOW_ERROR", details=details)
+
+
+class AudioProcessingError(DukaanLedgerError):
+    """Raised when audio validation or FFmpeg transcoding fails."""
+
+    def __init__(self, message: str, *, details: dict[str, Any] | None = None) -> None:
+        super().__init__(message, code="AUDIO_PROCESSING_ERROR", details=details)
+
+
+class AmbiguousEntityError(DukaanLedgerError):
+    """Raised when multiple matching entities require user clarification."""
+
+    def __init__(self, message: str, *, details: dict[str, Any] | None = None) -> None:
+        super().__init__(message, code="AMBIGUOUS_ENTITY", details=details)
+
+
+class DuplicateUpdateError(DukaanLedgerError):
+    """Raised when an idempotent operation or update has already been processed."""
+
+    def __init__(self, message: str, *, details: dict[str, Any] | None = None) -> None:
+        super().__init__(message, code="DUPLICATE_UPDATE", details=details)
+
+
+class ConfirmationExpiredError(DukaanLedgerError):
+    """Raised when attempting to confirm an expired or stale pending action."""
+
+    def __init__(self, message: str, *, details: dict[str, Any] | None = None) -> None:
+        super().__init__(message, code="CONFIRMATION_EXPIRED", details=details)
+
+
+class RateLimitExceededError(DukaanLedgerError):
+    """Raised when a chat exceeds configured request rate limits."""
+
+    def __init__(self, message: str, *, details: dict[str, Any] | None = None) -> None:
+        super().__init__(message, code="RATE_LIMIT_EXCEEDED", details=details)

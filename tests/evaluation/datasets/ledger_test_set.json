@@ -1,0 +1,428 @@
+[
+  {
+    "id": "TC001",
+    "category": "credit_sale",
+    "input_language": "Gujarati-Hindi mixed",
+    "input_text": "Ramesh bhai ne 3 kilo chawal udhaar aapyu, 240 rupiya.",
+    "expected_intent": "record_credit",
+    "expected_output": {
+      "customer_name": "Ramesh",
+      "spoken_customer_name": "Ramesh bhai",
+      "transaction_type": "credit",
+      "items": [
+        {
+          "name": "chawal",
+          "quantity": 3,
+          "unit": "kg",
+          "amount": 240
+        }
+      ],
+      "total_amount": 240,
+      "currency": "INR"
+    },
+    "requires_confirmation": true,
+    "notes": "Record goods given on credit."
+  },
+  {
+    "id": "TC002",
+    "category": "cash_sale",
+    "input_language": "Hindi",
+    "input_text": "Suresh ji ko 2 packet Amul doodh diya, 132 rupiya cash turant mil gaya.",
+    "expected_intent": "record_cash_sale",
+    "expected_output": {
+      "customer_name": "Suresh",
+      "spoken_customer_name": "Suresh ji",
+      "transaction_type": "cash_sale",
+      "items": [
+        {
+          "name": "Amul doodh",
+          "quantity": 2,
+          "unit": "packet",
+          "amount": 132
+        }
+      ],
+      "total_amount": 132,
+      "currency": "INR"
+    },
+    "requires_confirmation": true,
+    "notes": "Immediate cash sale; must be distinguished from credit sale and must not increase udhaar balance."
+  },
+  {
+    "id": "TC003",
+    "category": "partial_payment",
+    "input_language": "Gujarati",
+    "input_text": "Meena ben e baaki mathi 500 rupiya jama karyaa che aaje.",
+    "expected_intent": "record_payment",
+    "expected_output": {
+      "customer_name": "Meena",
+      "spoken_customer_name": "Meena ben",
+      "transaction_type": "payment",
+      "payment_scope": "partial",
+      "amount": 500,
+      "currency": "INR",
+      "date": "2026-12-16",
+      "reference_date": "2026-12-16"
+    },
+    "requires_confirmation": true,
+    "notes": "Customer pays part of outstanding udhaar debt; do not invent item details."
+  },
+  {
+    "id": "TC004",
+    "category": "full_payment",
+    "input_language": "Hindi-English mixed",
+    "input_text": "Vikram bhai ne apna poora baaki hisab clear kar diya, 1450 rupiya cash de diya.",
+    "expected_intent": "record_payment",
+    "expected_output": {
+      "customer_name": "Vikram",
+      "spoken_customer_name": "Vikram bhai",
+      "transaction_type": "payment",
+      "payment_scope": "full",
+      "amount": 1450,
+      "currency": "INR"
+    },
+    "requires_confirmation": true,
+    "notes": "Customer clears entire outstanding udhaar balance."
+  },
+  {
+    "id": "TC005",
+    "category": "multiple_items",
+    "input_language": "Gujarati-English mixed",
+    "input_text": "Jignesh ne khata ma lakhjo: 5 kilo aata 210 rupiya, 1 liter singtel 185 rupiya, ane 2 packet chai patti 110 rupiya.",
+    "expected_intent": "record_credit",
+    "expected_output": {
+      "customer_name": "Jignesh",
+      "spoken_customer_name": "Jignesh",
+      "transaction_type": "credit",
+      "items": [
+        {
+          "name": "aata",
+          "quantity": 5,
+          "unit": "kg",
+          "amount": 210
+        },
+        {
+          "name": "singtel",
+          "quantity": 1,
+          "unit": "liter",
+          "amount": 185
+        },
+        {
+          "name": "chai patti",
+          "quantity": 2,
+          "unit": "packet",
+          "amount": 110
+        }
+      ],
+      "total_amount": 505,
+      "currency": "INR"
+    },
+    "requires_confirmation": true,
+    "notes": "Single credit sale with multiple line items summing to 505 INR."
+  },
+  {
+    "id": "TC006",
+    "category": "multiple_customers",
+    "input_language": "Hindi",
+    "input_text": "Ek kaam karo, Raju ke naam pe 150 rupiya doodh ka udhaar likho aur Manoj ne 400 rupiya baaki jama kiya woh bhi chadha do.",
+    "expected_intent": "record_batch_transactions",
+    "expected_output": {
+      "confirmation_scope": "batch_or_per_transaction",
+      "transactions": [
+        {
+          "customer_name": "Raju",
+          "spoken_customer_name": "Raju",
+          "transaction_type": "credit",
+          "items": [
+            {
+              "name": "doodh",
+              "quantity": null,
+              "unit": null,
+              "amount": 150
+            }
+          ],
+          "total_amount": 150,
+          "currency": "INR"
+        },
+        {
+          "customer_name": "Manoj",
+          "spoken_customer_name": "Manoj",
+          "transaction_type": "payment",
+          "payment_scope": null,
+          "amount": 400,
+          "currency": "INR"
+        }
+      ]
+    },
+    "requires_confirmation": true,
+    "notes": "Separate transactions for two customers in one message; missing quantity/unit and payment scope must remain null, and confirmation is required per item or for the complete batch."
+  },
+  {
+    "id": "TC007",
+    "category": "customer_balance",
+    "input_language": "Hindi",
+    "input_text": "Ramesh ka kitna baaki hai abhi?",
+    "expected_intent": "query_balance",
+    "expected_output": {
+      "customer_name": "Ramesh",
+      "spoken_customer_name": "Ramesh",
+      "read_only": true
+    },
+    "requires_confirmation": false,
+    "notes": "Read-only balance inquiry; must never be interpreted as creating a transaction."
+  },
+  {
+    "id": "TC008",
+    "category": "all_balances",
+    "input_language": "Gujarati",
+    "input_text": "બધા ગ્રાહકોના કુલ કેટલા રૂપિયા લેવાના બાકી છે? લિસ્ટ બતાવો.",
+    "expected_intent": "query_all_balances",
+    "expected_output": {
+      "filter": "outstanding_only",
+      "currency": "INR",
+      "read_only": true
+    },
+    "requires_confirmation": false,
+    "notes": "Read-only query in native Gujarati script requesting all outstanding customer balances."
+  },
+  {
+    "id": "TC009",
+    "category": "transaction_history",
+    "input_language": "English",
+    "input_text": "Show me Kiran Patel's recent transaction history.",
+    "expected_intent": "query_history",
+    "expected_output": {
+      "customer_name": "Kiran Patel",
+      "spoken_customer_name": "Kiran Patel",
+      "read_only": true
+    },
+    "requires_confirmation": false,
+    "notes": "Read-only retrieval of a specific customer's transaction history."
+  },
+  {
+    "id": "TC010",
+    "category": "daily_summary",
+    "input_language": "Hindi",
+    "input_text": "आज कितना कैश आया, कितना उधार गया, और कुल बिक्री कितनी हुई? आज का पूरा हिसाब दो।",
+    "expected_intent": "query_daily_summary",
+    "expected_output": {
+      "date": "2026-12-16",
+      "reference_date": "2026-12-16",
+      "metrics": [
+        "total_sales",
+        "collections",
+        "credit_given"
+      ],
+      "currency": "INR",
+      "read_only": true
+    },
+    "requires_confirmation": false,
+    "notes": "Read-only daily ledger summary in Devanagari Hindi for reference date 2026-12-16."
+  },
+  {
+    "id": "TC011",
+    "category": "monthly_summary",
+    "input_language": "Hindi-English mixed",
+    "input_text": "November 2026 ka monthly summary batao, total sales, udhaar aur recovery kitni hui?",
+    "expected_intent": "query_monthly_summary",
+    "expected_output": {
+      "month": "2026-11",
+      "start_date": "2026-11-01",
+      "end_date": "2026-11-30",
+      "metrics": [
+        "total_sales",
+        "collections",
+        "credit_given"
+      ],
+      "currency": "INR",
+      "read_only": true
+    },
+    "requires_confirmation": false,
+    "notes": "Read-only monthly ledger summary with ISO 8601 month and inclusive date boundaries."
+  },
+  {
+    "id": "TC012",
+    "category": "customer_creation",
+    "input_language": "Gujarati-English mixed",
+    "input_text": "Nava customer nu naam add karjo: Bhavesh Parmar, phone number 9876543210.",
+    "expected_intent": "create_customer",
+    "expected_output": {
+      "customer_name": "Bhavesh Parmar",
+      "spoken_customer_name": "Bhavesh Parmar",
+      "phone_number": "9876543210"
+    },
+    "requires_confirmation": true,
+    "notes": "Create a new customer profile with explicit confirmation before persisting."
+  },
+  {
+    "id": "TC013",
+    "category": "customer_search",
+    "input_language": "English",
+    "input_text": "Check if we already have an account for Dineshbhai Modi.",
+    "expected_intent": "search_customer",
+    "expected_output": {
+      "search_query": "Dinesh Modi",
+      "spoken_customer_name": "Dineshbhai Modi",
+      "read_only": true
+    },
+    "requires_confirmation": false,
+    "notes": "Read-only customer search preserving spoken name while supporting normalized honorific matching."
+  },
+  {
+    "id": "TC014",
+    "category": "transaction_correction",
+    "input_language": "Hindi",
+    "input_text": "Kal 15 December ko Mahesh bhai ke naam pe tel ka udhaar 380 likha tha, woh galti se zyada likh diya, usko 350 rupiya kar do.",
+    "expected_intent": "correct_transaction",
+    "expected_output": {
+      "requires_existing_transaction": true,
+      "target_reference": {
+        "customer_name": "Mahesh",
+        "spoken_customer_name": "Mahesh bhai",
+        "date": "2026-12-15",
+        "item_name": "tel",
+        "original_amount": 380,
+        "transaction_type": "credit"
+      },
+      "corrections": {
+        "amount": 350
+      },
+      "currency": "INR",
+      "reference_date": "2026-12-16"
+    },
+    "requires_confirmation": true,
+    "notes": "Correct an existing recorded credit transaction from 2026-12-15; requires explicit confirmation."
+  },
+  {
+    "id": "TC015",
+    "category": "transaction_deletion",
+    "input_language": "Gujarati",
+    "input_text": "Aaje savare Suresh bhai na 500 rupiya bhool thi udhaar lakhai gaya che, e entry delete karjo.",
+    "expected_intent": "delete_transaction",
+    "expected_output": {
+      "requires_existing_transaction": true,
+      "target_reference": {
+        "customer_name": "Suresh",
+        "spoken_customer_name": "Suresh bhai",
+        "date": "2026-12-16",
+        "amount": 500,
+        "transaction_type": "credit"
+      },
+      "currency": "INR",
+      "deletion_mode": "soft_delete",
+      "retain_audit_trail": true,
+      "reference_date": "2026-12-16"
+    },
+    "requires_confirmation": true,
+    "notes": "Delete an existing erroneous transaction only after explicit confirmation while retaining an audit trail."
+  },
+  {
+    "id": "TC016",
+    "category": "debt_settlement",
+    "input_language": "Gujarati-Hindi mixed",
+    "input_text": "Harish bhai sathe purana 1200 rupiya baaki no hisab 1000 rupiya ma patavi didho che, baaki 200 maaf kari ne khata bandh karjo.",
+    "expected_intent": "record_settlement",
+    "expected_output": {
+      "customer_name": "Harish",
+      "spoken_customer_name": "Harish bhai",
+      "transaction_type": "settlement",
+      "original_outstanding_amount": 1200,
+      "settled_amount": 1000,
+      "waived_amount": 200,
+      "currency": "INR",
+      "close_balance": true
+    },
+    "requires_confirmation": true,
+    "notes": "Negotiated debt settlement recording 1000 INR collected and 200 INR waived out of 1200 INR outstanding."
+  },
+  {
+    "id": "TC017",
+    "category": "ambiguous_amount",
+    "input_language": "Hindi",
+    "input_text": "Mukesh bhai ko 2 kilo shakkar udhaar diya hai, khata mein likh lena.",
+    "expected_intent": "request_clarification",
+    "expected_output": {
+      "clarification_needed": true,
+      "ambiguity_type": "missing_amount",
+      "missing_fields": [
+        "amount"
+      ],
+      "partial_extraction": {
+        "customer_name": "Mukesh",
+        "spoken_customer_name": "Mukesh bhai",
+        "transaction_type": "credit",
+        "items": [
+          {
+            "name": "shakkar",
+            "quantity": 2,
+            "unit": "kg",
+            "amount": null
+          }
+        ]
+      },
+      "must_not_save": true
+    },
+    "requires_confirmation": false,
+    "notes": "Amount is omitted in spoken input; must request clarification without guessing price or saving."
+  },
+  {
+    "id": "TC018",
+    "category": "ambiguous_customer",
+    "input_language": "Gujarati",
+    "input_text": "Patel bhai na 300 rupiya udhaar lakhjo, 5 kilo bataka lidha che.",
+    "expected_intent": "request_clarification",
+    "expected_output": {
+      "clarification_needed": true,
+      "ambiguity_type": "ambiguous_customer",
+      "ambiguous_fields": [
+        "customer_name"
+      ],
+      "partial_extraction": {
+        "customer_name": "Patel",
+        "spoken_customer_name": "Patel bhai",
+        "transaction_type": "credit",
+        "items": [
+          {
+            "name": "bataka",
+            "quantity": 5,
+            "unit": "kg",
+            "amount": 300
+          }
+        ],
+        "total_amount": 300,
+        "currency": "INR"
+      },
+      "must_not_save": true
+    },
+    "requires_confirmation": false,
+    "notes": "Assumes multiple customers share the surname Patel; must ask which customer before proposing confirmation or saving."
+  },
+  {
+    "id": "TC019",
+    "category": "unsupported_request",
+    "input_language": "Hindi-English mixed",
+    "input_text": "Aaj ka cricket match score kya hua aur kal barish hogi kya?",
+    "expected_intent": "unsupported_request",
+    "expected_output": {
+      "supported": false,
+      "explain_capabilities": true,
+      "read_only": true,
+      "must_not_save": true
+    },
+    "requires_confirmation": false,
+    "notes": "Out-of-domain request; must explain supported udhaar ledger capabilities and perform no write."
+  },
+  {
+    "id": "TC020",
+    "category": "confirmation_cancel",
+    "input_language": "Gujarati-Hindi mixed",
+    "input_text": "Nahi nahi, rehn do, aa transaction cancel karo, bhool thi bolai gayu.",
+    "expected_intent": "cancel_confirmation",
+    "expected_output": {
+      "confirmation_decision": "rejected",
+      "commit_transaction": false,
+      "clear_pending_draft": true
+    },
+    "requires_confirmation": false,
+    "notes": "Shopkeeper cancels a pending transaction draft; must discard draft and never commit to database."
+  }
+]

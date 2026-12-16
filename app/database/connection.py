@@ -1,9 +1,10 @@
-"""Database connection interface and lazy SQLAlchemy manager skeleton."""
+"""Async SQLAlchemy connection manager for Supabase PostgreSQL and SQLite tests."""
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from typing import Protocol, runtime_checkable
+from typing import Any, Protocol, runtime_checkable
 
+from sqlalchemy import event, text
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -12,6 +13,7 @@ from sqlalchemy.ext.asyncio import (
 )
 
 from app.core.exceptions import DatabaseError
+from app.database.models import Base
 
 
 @runtime_checkable
@@ -38,7 +40,7 @@ class DatabaseProtocol(Protocol):
 
 
 class DatabaseManager:
-    """Placeholder async database manager backed by SQLAlchemy for Supabase PostgreSQL."""
+    """Async SQLAlchemy engine and session manager for Supabase PostgreSQL."""
 
     def __init__(self, *, database_url: str | None = None, echo: bool = False) -> None:
         self._database_url = database_url
@@ -55,7 +57,22 @@ class DatabaseManager:
         if not self.is_configured or self._database_url is None:
             raise DatabaseError("Database connection URL is not configured.")
         if self._engine is None:
-            self._engine = create_async_engine(self._database_url, echo=self._echo)
+            is_sqlite = self._database_url.startswith("sqlite")
+            engine_kwargs: dict[str, Any] = {"echo": self._echo}
+            if not is_sqlite:
+                engine_kwargs["pool_pre_ping"] = True
+                if ":6543" in self._database_url:
+                    engine_kwargs["connect_args"] = {"statement_cache_size": 0}
+
+            self._engine = create_async_engine(self._database_url, **engine_kwargs)
+            if is_sqlite:
+
+                @event.listens_for(self._engine.sync_engine, "connect")
+                def _enable_sqlite_fks(dbapi_connection: Any, _: Any) -> None:
+                    cursor = dbapi_connection.cursor()
+                    cursor.execute("PRAGMA foreign_keys=ON")
+                    cursor.close()
+
             self._session_factory = async_sessionmaker(
                 bind=self._engine,
                 expire_on_commit=False,
@@ -65,14 +82,27 @@ class DatabaseManager:
 
     @asynccontextmanager
     async def session(self) -> AsyncIterator[AsyncSession]:
-        """Yield an async SQLAlchemy session when configured."""
+        """Yield an async SQLAlchemy session with automatic rollback on failure."""
         session_factory = self._ensure_engine()
         async with session_factory() as db_session:
-            yield db_session
+            try:
+                yield db_session
+            except Exception:
+                await db_session.rollback()
+                raise
+
+    async def create_all_tables(self) -> None:
+        """Create ORM tables directly (intended for test databases)."""
+        self._ensure_engine()
+        assert self._engine is not None
+        async with self._engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
 
     async def health_check(self) -> bool:
-        """Placeholder database connectivity check."""
-        raise NotImplementedError("Database health check is not yet implemented.")
+        """Verify live database connectivity using ``SELECT 1``."""
+        async with self.session() as db_session:
+            result = await db_session.execute(text("SELECT 1"))
+            return result.scalar() == 1
 
     async def dispose(self) -> None:
         """Dispose the underlying async engine if initialized."""
